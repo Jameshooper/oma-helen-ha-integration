@@ -15,12 +15,14 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
+    DEFAULT_QUARTER_DAYS,
     CONF_CONTRACT_START_DATE,
     CONF_CONTRACT_TYPE,
     CONF_DEFAULT_UNIT_PRICE,
     CONTRACT_TYPE_EXCHANGE,
     CONTRACT_TYPE_MARKET,
 )
+from .quarter import async_save_quarter_data
 from .statistics import HelenStatisticsManager
 from .utils import conf, get_entry_position, resolve_contract_type, safe_round
 
@@ -87,6 +89,14 @@ class HelenDataCoordinator(DataUpdateCoordinator):
             f"{config_fixed_unit_price} cents/kWh"
             if config_fixed_unit_price
             else "from API",
+        )
+
+    async def async_fetch_quarter_data(self, days: int) -> dict:
+        """Log in if needed, then fetch and save 15-minute consumption."""
+        await _login_helen_api_if_needed(self.hass, self.api_client, self.credentials)
+        _select_delivery_site(self.api_client, self.delivery_site_id)
+        return await async_save_quarter_data(
+            self.hass, self.api_client, self.config_entry.entry_id, days
         )
 
     async def _async_update_data(self):
@@ -325,6 +335,16 @@ class HelenDataCoordinator(DataUpdateCoordinator):
                         "Unexpected error importing statistics: %s", err, exc_info=True
                     )
                     # Don't fail coordinator update
+
+            try:
+                await async_save_quarter_data(
+                    self.hass,
+                    self.api_client,
+                    self.config_entry.entry_id,
+                    DEFAULT_QUARTER_DAYS,
+                )
+            except Exception as err:
+                _LOGGER.warning("Could not save 15-minute data: %s", err)
 
             return data
         finally:

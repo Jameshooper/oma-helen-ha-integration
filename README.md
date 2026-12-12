@@ -228,3 +228,16 @@ template:
         state: >
           {{ 0 if state_attr('sensor.helen_market_price_electricity', 'price_current_month') == None else state_attr('sensor.helen_market_price_electricity', 'price_current_month') | round(2) }}
 ```
+
+## 15-minute data
+
+Home Assistant's long-term statistics are hourly, so the Energy dashboard stays
+hourly. The integration also saves Helen's 15-minute consumption to
+`helen_energy_quarter_<id>.csv` in the config directory: the last 7 days on each
+update. Use the `helen_energy.fetch_quarter_data` action to fetch up to 60 days
+and get the values back in the response.
+
+## Corrected readings
+
+If Helen changes the consumption of an hour in the last 7 days, the stored
+statistics are adjusted to match.
