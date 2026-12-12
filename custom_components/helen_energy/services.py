@@ -6,17 +6,33 @@ import logging
 from datetime import date, timedelta
 
 import voluptuous as vol
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import DEFAULT_BACKFILL_DAYS, DOMAIN, SERVICE_BACKFILL_STATISTICS
+from .const import (
+    DEFAULT_BACKFILL_DAYS,
+    DEFAULT_QUARTER_DAYS,
+    DOMAIN,
+    MAX_QUARTER_DAYS,
+    SERVICE_BACKFILL_STATISTICS,
+    SERVICE_FETCH_QUARTER_DATA,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_BACKFILL_SCHEMA = vol.Schema(
     {
         vol.Optional("start_date"): cv.date,
+        vol.Optional("config_entry_id"): cv.string,
+    }
+)
+
+SERVICE_FETCH_QUARTER_SCHEMA = vol.Schema(
+    {
+        vol.Optional("days", default=DEFAULT_QUARTER_DAYS): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=MAX_QUARTER_DAYS)
+        ),
         vol.Optional("config_entry_id"): cv.string,
     }
 )
@@ -124,6 +140,33 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         _LOGGER.info("Backfill completed for %d coordinator(s)", success_count)
 
+    async def handle_fetch_quarter_data(call: ServiceCall):
+        """Fetch 15-minute data, save it and optionally return it."""
+        wanted = call.data.get("config_entry_id")
+        results = {}
+        for entry_id, entry_data in hass.data.get(DOMAIN, {}).items():
+            if wanted and entry_id != wanted:
+                continue
+            try:
+                results[entry_id] = await entry_data[
+                    "coordinator"
+                ].async_fetch_quarter_data(call.data["days"])
+            except Exception as err:
+                raise HomeAssistantError(
+                    f"Could not fetch 15-minute data: {err}"
+                ) from err
+        if not results:
+            raise ServiceValidationError("No matching Helen Energy contract")
+        return {"contracts": results} if call.return_response else None
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_FETCH_QUARTER_DATA,
+        handle_fetch_quarter_data,
+        schema=SERVICE_FETCH_QUARTER_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_BACKFILL_STATISTICS,
@@ -137,4 +180,5 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 async def async_unload_services(hass: HomeAssistant) -> None:
     """Unload services for Helen Energy integration."""
     hass.services.async_remove(DOMAIN, SERVICE_BACKFILL_STATISTICS)
+    hass.services.async_remove(DOMAIN, SERVICE_FETCH_QUARTER_DATA)
     _LOGGER.debug("Helen Energy services unloaded")

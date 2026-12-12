@@ -36,3 +36,8 @@ MAX_BACKFILL_CHUNK_DAYS: Final = 365
 
 # Services
 SERVICE_BACKFILL_STATISTICS: Final = "backfill_statistics"
+
+# 15-minute consumption data
+SERVICE_FETCH_QUARTER_DATA = "fetch_quarter_data"
+DEFAULT_QUARTER_DAYS = 7
+MAX_QUARTER_DAYS = 60

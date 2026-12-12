@@ -39,6 +39,9 @@ _LOGGER = logging.getLogger(__name__)
 # of the last stored decimal is indistinguishable from an untouched cumulative.
 # Used both to detect zero-filled hours and to ignore repairs too small to store.
 SUM_EPSILON = 0.005
+# An hour read back from two rounded cumulative sums can be off by 0.01, so a
+# correction from Helen has to be larger than that to be applied.
+REVISION_EPSILON = 0.015
 
 
 def _split_into_chunks(
@@ -278,6 +281,7 @@ class HelenStatisticsManager:
                 api_entries,
                 existing_consumption,
                 has_fixed_price,
+                existing_cost,
             )
 
             if existing_consumption:
@@ -429,8 +433,12 @@ class HelenStatisticsManager:
         api_entries: dict[datetime, MeasurementsWithSpotPriceSeries],
         existing_consumption: dict[datetime, float],
         has_fixed_price: bool,
+        existing_cost: dict[datetime, float] | None = None,
     ) -> RepairTotals:
-        """Adjust previously zero-filled hours that now have real API data.
+        """Adjust stored hours that no longer match the API.
+
+        Covers hours that were zero-filled and now have data, and hours whose
+        consumption Helen has since corrected (estimates replaced by readings).
 
         A zero-filled hour leaves the cumulative sum unchanged from the previous
         hour. When the API later delivers real data for that hour, we apply the
@@ -457,11 +465,7 @@ class HelenStatisticsManager:
                 continue
 
             delta = existing_consumption[curr_hour] - existing_consumption[prev_hour]
-            if abs(delta) >= SUM_EPSILON:
-                continue
-
-            # Cumulative didn't move — this hour was zero-filled.
-            # Check if API now has real data for it.
+            zero_filled = abs(delta) < SUM_EPSILON
             entry = api_entries.get(curr_hour)
             if entry is None:
                 continue
@@ -474,46 +478,60 @@ class HelenStatisticsManager:
             # Below storage precision an adjustment can't move the stored sum,
             # so applying it would double-count the hour on every later run.
             # Subsumes a plain 0.0 reading.
-            if abs(electricity) < SUM_EPSILON:
-                continue
-            if spot_price is None:
-                spot_price = 0.0
+            if zero_filled:
+                if abs(electricity) < SUM_EPSILON:
+                    continue
+                change = electricity
+            else:
+                change = electricity - delta
+                if abs(change) < REVISION_EPSILON:
+                    continue
 
-            hourly_cost = electricity * spot_price
+            costs = existing_cost or {}
+            if spot_price is None:
+                # No price: a new hour costs nothing, a corrected one keeps
+                # whatever cost it already had.
+                cost_change = 0.0
+            elif zero_filled:
+                cost_change = electricity * spot_price
+            elif prev_hour in costs and curr_hour in costs:
+                cost_change = electricity * spot_price - (
+                    costs[curr_hour] - costs[prev_hour]
+                )
+            else:
+                cost_change = change * spot_price
             # Bound once so the accumulated total can't drift from what was
             # actually adjusted — the anchor depends on the two agreeing.
             adjust_fixed_cost = bool(has_fixed_price and self.fixed_cost_statistic_id)
-            hourly_fixed_cost = (
-                electricity * (self._fixed_unit_price / 100.0)
-                if adjust_fixed_cost
-                else 0.0
+            fixed_cost_change = (
+                change * (self._fixed_unit_price / 100.0) if adjust_fixed_cost else 0.0
             )
 
             recorder.async_adjust_statistics(
-                self.consumption_statistic_id, curr_hour, electricity, "kWh"
+                self.consumption_statistic_id, curr_hour, change, "kWh"
             )
             recorder.async_adjust_statistics(
-                self.cost_statistic_id, curr_hour, hourly_cost, "EUR"
+                self.cost_statistic_id, curr_hour, cost_change, "EUR"
             )
             if adjust_fixed_cost:
                 recorder.async_adjust_statistics(
-                    self.fixed_cost_statistic_id, curr_hour, hourly_fixed_cost, "EUR"
+                    self.fixed_cost_statistic_id, curr_hour, fixed_cost_change, "EUR"
                 )
 
             repaired += 1
-            total_consumption += electricity
-            total_cost += hourly_cost
-            total_fixed_cost += hourly_fixed_cost
+            total_consumption += change
+            total_cost += cost_change
+            total_fixed_cost += fixed_cost_change
             _LOGGER.info(
-                "Repaired zero-filled hour %s for %s: +%.3f kWh",
+                "Repaired hour %s for %s: %+.3f kWh",
                 curr_hour.isoformat(),
                 self.entity_id,
-                electricity,
+                change,
             )
 
         if repaired:
             _LOGGER.info(
-                "Repaired %d zero-filled hour(s) for %s",
+                "Repaired %d hour(s) for %s",
                 repaired,
                 self.entity_id,
             )

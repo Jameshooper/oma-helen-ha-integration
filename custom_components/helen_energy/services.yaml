@@ -24,3 +24,27 @@ backfill_statistics:
       selector:
         config_entry:
           integration: helen_energy
+
+fetch_quarter_data:
+  name: Fetch 15-minute data
+  description: |
+    Fetch 15-minute consumption from Helen, add it to
+    helen_energy_quarter_<id>.csv in the config directory and return it.
+  fields:
+    days:
+      name: Days
+      description: How many days back to fetch.
+      required: false
+      default: 7
+      selector:
+        number:
+          min: 1
+          max: 60
+          mode: box
+    config_entry_id:
+      name: Contract
+      description: Leave blank for all contracts.
+      required: false
+      selector:
+        config_entry:
+          integration: helen_energy
