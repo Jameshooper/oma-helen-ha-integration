@@ -237,6 +237,36 @@ hourly. The integration also saves Helen's 15-minute consumption to
 update. Use the `helen_energy.fetch_quarter_data` action to fetch up to 60 days
 and get the values back in the response.
 
+Helen publishes 15-minute readings before its hourly values. When all four
+quarters of an hour have arrived and the hourly value hasn't, that hour is
+imported from the quarters: consumption is their sum, and the spot cost is the
+sum of each quarter's consumption times its price. When Helen's hourly value
+arrives, any difference is corrected as described below.
+
+The **Helen Quarter Consumption** sensor shows the newest 15-minute reading.
+Its `quarters` attribute lists the last 48 hours as `{start, kwh}` pairs for
+charts, for example with
+[apexcharts-card](https://github.com/RomRider/apexcharts-card):
+
+```yaml
+type: custom:apexcharts-card
+header:
+  show: true
+  title: Electricity, 15 min
+graph_span: 48h
+series:
+  - entity: sensor.helen_quarter_consumption
+    name: kWh
+    type: column
+    data_generator: |
+      return entity.attributes.quarters.map(
+        (q) => [new Date(q.start).getTime(), q.kwh]
+      );
+```
+
+The readings arrive in batches, hours behind, so the sensor has no state class
+and adds nothing to the Energy dashboard.
+
 ## Corrected readings
 
 If Helen changes the consumption of an hour in the last 7 days, the stored

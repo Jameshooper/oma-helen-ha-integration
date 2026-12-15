@@ -158,6 +158,7 @@ async def async_setup_entry(
         entities.append(HelenTransferPrice(coordinator))
 
     entities.append(HelenMonthlyConsumption(coordinator))
+    entities.append(HelenQuarterConsumption(coordinator))
 
     async_add_entities(entities)
 
@@ -449,3 +450,48 @@ class HelenMonthlyConsumption(CoordinatorEntity, SensorEntity):
             return None
         value = self.coordinator.data.get("current_month_consumption")
         return safe_round(value) if value is not None else None
+
+
+# How many recent quarters the quarter sensor lists (48 hours).
+QUARTER_ATTRIBUTE_COUNT = 192
+
+
+class HelenQuarterConsumption(CoordinatorEntity, SensorEntity):
+    """Latest 15-minute consumption reading from Helen.
+
+    The state is the newest quarter's kWh. The ``quarters`` attribute lists
+    the last 48 hours of readings for charts; it is left out of the recorder,
+    which already keeps the state's history. No state class: these readings
+    arrive in batches, hours late, so recording them as live statistics would
+    misdate them. The Energy dashboard uses the imported statistics instead.
+    """
+
+    _unrecorded_attributes = frozenset({"quarters"})
+
+    def __init__(self, coordinator: HelenDataCoordinator) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        _assign_identity(self, coordinator, "quarter_consumption")
+        self._attr_device_class = SensorDeviceClass.ENERGY
+        self._attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+        self._attr_suggested_display_precision = 3
+        self._attr_icon = "mdi:chart-bar"
+
+    @property
+    def _intervals(self) -> list[dict]:
+        return getattr(self.coordinator, "quarter_intervals", None) or []
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the newest quarter's consumption."""
+        intervals = self._intervals
+        return intervals[-1]["kwh"] if intervals else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the newest quarter's start and the recent readings."""
+        intervals = self._intervals
+        return {
+            "latest_quarter_start": intervals[-1]["start"] if intervals else None,
+            "quarters": intervals[-QUARTER_ATTRIBUTE_COUNT:],
+        }

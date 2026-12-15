@@ -30,6 +30,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 
+from .quarter import fill_hours_from_quarters
 from .const import DOMAIN, MAX_BACKFILL_CHUNK_DAYS, STATISTICS_BACKFILL_HOURS
 from .utils import safe_round
 
@@ -141,12 +142,22 @@ class HelenStatisticsManager:
         """Set the fixed unit price (cents/kWh) used for fixed-cost statistics."""
         self._fixed_unit_price = price
 
-    async def import_recent_statistics(self) -> None:
-        """Extend the statistics chain with the latest hourly data from the API."""
+    async def import_recent_statistics(
+        self,
+        quarter_series: list[MeasurementsWithSpotPriceSeries] | None = None,
+    ) -> None:
+        """Extend the statistics chain with the latest hourly data from the API.
+
+        ``quarter_series`` is recent 15-minute data. Helen publishes it before
+        the hourly values, so complete hours of quarters stand in for hours
+        the hourly series has no consumption for yet.
+        """
         _LOGGER.debug("Starting statistics import for %s", self.entity_id)
 
         try:
             series = await self._fetch_interval_data()
+            if quarter_series:
+                series = fill_hours_from_quarters(series, quarter_series)
             await self._write_statistics_chain(series)
         except Exception as err:
             _LOGGER.error(

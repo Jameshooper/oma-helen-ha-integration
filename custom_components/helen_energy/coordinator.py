@@ -22,7 +22,11 @@ from .const import (
     CONTRACT_TYPE_EXCHANGE,
     CONTRACT_TYPE_MARKET,
 )
-from .quarter import async_save_quarter_data
+from .quarter import (
+    async_fetch_quarter_response,
+    async_save_quarter_data,
+    async_store_quarter_response,
+)
 from .statistics import HelenStatisticsManager
 from .utils import conf, get_entry_position, resolve_contract_type, safe_round
 
@@ -62,6 +66,8 @@ class HelenDataCoordinator(DataUpdateCoordinator):
         self.delivery_site_id = delivery_site_id
         self.include_transfer_costs = include_transfer_costs
         self.contract_type = conf(config_entry, CONF_CONTRACT_TYPE)
+        # Latest 15-minute readings, oldest first: [{"start": ..., "kwh": ...}]
+        self.quarter_intervals: list[dict] = []
 
         # Initialize statistics manager
         # Generate entity_id for monthly consumption sensor
@@ -95,9 +101,13 @@ class HelenDataCoordinator(DataUpdateCoordinator):
         """Log in if needed, then fetch and save 15-minute consumption."""
         await _login_helen_api_if_needed(self.hass, self.api_client, self.credentials)
         _select_delivery_site(self.api_client, self.delivery_site_id)
-        return await async_save_quarter_data(
+        result = await async_save_quarter_data(
             self.hass, self.api_client, self.config_entry.entry_id, days
         )
+        if result["intervals"]:
+            self.quarter_intervals = result["intervals"]
+            self.async_update_listeners()
+        return result
 
     async def _async_update_data(self):
         """Fetch data from Helen API."""
@@ -316,6 +326,21 @@ class HelenDataCoordinator(DataUpdateCoordinator):
             # Return the existing data if available, otherwise return empty dict
             return self.data if self.data is not None else {}
         else:
+            # 15-minute data first: it reaches Helen before the hourly values,
+            # so the statistics import can use it for the newest hours.
+            quarter_series = None
+            try:
+                response = await async_fetch_quarter_response(
+                    self.hass, self.api_client, DEFAULT_QUARTER_DAYS
+                )
+                summary = await async_store_quarter_response(
+                    self.hass, self.config_entry.entry_id, response
+                )
+                quarter_series = response.series
+                self.quarter_intervals = summary["intervals"]
+            except Exception as err:
+                _LOGGER.warning("Could not fetch 15-minute data: %s", err)
+
             # Import statistics after successful data fetch
             if self.statistics_manager:
                 # Update fixed unit price from API if not configured by user
@@ -325,7 +350,9 @@ class HelenDataCoordinator(DataUpdateCoordinator):
                     self.statistics_manager.set_fixed_unit_price(data.get("unit_price"))
 
                 try:
-                    await self.statistics_manager.import_recent_statistics()
+                    await self.statistics_manager.import_recent_statistics(
+                        quarter_series
+                    )
                     _LOGGER.debug("Successfully imported energy statistics")
                 except InvalidApiResponseException as err:
                     # Follow existing error pattern - log warning but don't fail
@@ -335,16 +362,6 @@ class HelenDataCoordinator(DataUpdateCoordinator):
                         "Unexpected error importing statistics: %s", err, exc_info=True
                     )
                     # Don't fail coordinator update
-
-            try:
-                await async_save_quarter_data(
-                    self.hass,
-                    self.api_client,
-                    self.config_entry.entry_id,
-                    DEFAULT_QUARTER_DAYS,
-                )
-            except Exception as err:
-                _LOGGER.warning("Could not save 15-minute data: %s", err)
 
             return data
         finally:

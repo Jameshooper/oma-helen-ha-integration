@@ -1,6 +1,8 @@
 """Test the Helen Energy sensor platform using the real HA hass fixture."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from helenservice.api_response import MeasurementsWithSpotPriceSeries
 
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -383,6 +385,57 @@ class TestHelenMonthlyConsumption:
         state = hass.states.get("sensor.helen_monthly_consumption")
         assert state is not None
         assert state.attributes.get("unit_of_measurement") == "kWh"
+
+
+class TestHelenQuarterConsumption:
+    """The 15-minute sensor shows the newest quarter and lists recent ones."""
+
+    async def test_quarter_sensor_state_and_attributes(
+        self, hass: HomeAssistant, mock_config_entry, mock_api_setup, tmp_path
+    ):
+        hass.config.config_dir = str(tmp_path)
+        response = MagicMock()
+        response.resolution = "quarter"
+        response.series = [
+            MeasurementsWithSpotPriceSeries(
+                start=f"2026-12-15T00:{minute:02d}:00+02:00",
+                stop=f"2026-12-15T00:{minute:02d}:00+02:00",
+                electricity=kwh,
+            )
+            for minute, kwh in ((0, 0.097), (15, 0.093), (30, 0.093), (45, 0.088))
+        ]
+        with patch(
+            "custom_components.helen_energy.coordinator.async_fetch_quarter_response",
+            AsyncMock(return_value=response),
+        ):
+            await _setup_entry(hass, mock_config_entry)
+
+        state = hass.states.get("sensor.helen_quarter_consumption")
+        assert state is not None
+        assert state.state == "0.088"
+        assert state.attributes["unit_of_measurement"] == "kWh"
+        assert "state_class" not in state.attributes
+        assert state.attributes["latest_quarter_start"] == "2026-12-15T00:45:00+02:00"
+        assert [q["kwh"] for q in state.attributes["quarters"]] == [
+            0.097,
+            0.093,
+            0.093,
+            0.088,
+        ]
+
+    async def test_quarter_sensor_unknown_without_data(
+        self, hass: HomeAssistant, mock_config_entry, mock_api_setup
+    ):
+        with patch(
+            "custom_components.helen_energy.coordinator.async_fetch_quarter_response",
+            AsyncMock(side_effect=RuntimeError("down")),
+        ):
+            await _setup_entry(hass, mock_config_entry)
+
+        state = hass.states.get("sensor.helen_quarter_consumption")
+        assert state is not None
+        assert state.state == STATE_UNKNOWN
+        assert state.attributes["quarters"] == []
 
 
 # ── TestAutomaticContractDetection ────────────────────────────────────────────

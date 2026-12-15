@@ -111,6 +111,7 @@ find . -type d -name __pycache__ -exec rm -rf {} +
   - `HelenFixedPriceElectricity` - Fixed price
   - `HelenTransferPrice` - Transfer/delivery costs (optional)
   - `HelenMonthlyConsumption` - Energy Dashboard integration
+  - `HelenQuarterConsumption` - Newest 15-minute kWh; `quarters` attribute (last 48h, unrecorded) for charts; no state class
 
 **`statistics.py`** - External statistics manager
 - **`HelenStatisticsManager`**: Imports hourly statistics to HA database via a consecutive cumulative chain walk
@@ -134,6 +135,12 @@ find . -type d -name __pycache__ -exec rm -rf {} +
 - `async_migrate_entry`: schema-version transform only (v1 → v2; backfills `include_transfer_costs`, normalizes title). Called by HA core when a stored entry is older than `ConfigFlow.VERSION`
 - `async_migrate_entities_for_compatibility`: re-points legacy YAML entity IDs onto the new config entry's unique IDs so history is preserved. Called from `async_setup_entry` (first entry only) — **not** from `async_migrate_entry`
 - Legacy entity ID mappings in `LEGACY_ENTITY_MAPPINGS`
+
+**`quarter.py`** - 15-minute data
+- `async_fetch_quarter_response` / `async_store_quarter_response`: fetch `RESOLUTION_QUARTER` data and merge it into `helen_energy_quarter_<suffix>.csv`; `async_save_quarter_data` does both (used by the `fetch_quarter_data` service)
+- The coordinator fetches quarters *before* the statistics import, keeps the intervals on `coordinator.quarter_intervals` (read by `HelenQuarterConsumption`), and passes the series to `import_recent_statistics(quarter_series)`
+- `hours_from_quarters`: sums complete hours (all four quarters with consumption) into hourly entries; spot price is the consumption-weighted average (None unless every quarter is priced)
+- `fill_hours_from_quarters`: only fills hours the hourly series has no consumption for; Helen's hourly value always wins, and the repair pass corrects the difference once it lands
 
 **`utils.py`** - Shared helpers
 - `safe_round(value, decimals=2)` — round-or-zero, used across the integration
