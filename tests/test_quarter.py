@@ -9,7 +9,11 @@ from helenservice.api_response import MeasurementsWithSpotPriceSeries
 from homeassistant.core import HomeAssistant
 
 from custom_components.helen_energy.const import DOMAIN
-from custom_components.helen_energy.quarter import async_save_quarter_data
+from custom_components.helen_energy.quarter import (
+    async_save_quarter_data,
+    merge_csv,
+    read_quarters,
+)
 from custom_components.helen_energy.services import async_setup_services
 from custom_components.helen_energy.statistics import HelenStatisticsManager
 
@@ -82,3 +86,29 @@ async def test_fetch_action_returns_data(hass: HomeAssistant):
 
     assert result == {"contracts": {"abc": {"intervals": []}}}
     coordinator.async_fetch_quarter_data.assert_awaited_once_with(7)
+
+
+def test_read_quarters_returns_rows_in_range(tmp_path):
+    path = str(tmp_path / "q.csv")
+    merge_csv(
+        path,
+        {
+            "2026-12-15T00:00:00+02:00": 0.1,
+            "2026-12-15T00:15:00+02:00": 0.2,
+            "2026-12-15T00:30:00+02:00": 0.3,
+            "2026-12-15T00:45:00+02:00": 0.4,
+        },
+    )
+
+    rows = read_quarters(
+        path,
+        datetime(2026, 12, 14, 22, 15, tzinfo=ZoneInfo("UTC")),
+        datetime(2026, 12, 14, 22, 45, tzinfo=ZoneInfo("UTC")),
+    )
+
+    assert rows == [["2026-12-14T22:15:00Z", 0.2], ["2026-12-14T22:30:00Z", 0.3]]
+
+
+def test_read_quarters_missing_file_is_empty(tmp_path):
+    start = datetime(2026, 12, 14, tzinfo=ZoneInfo("UTC"))
+    assert read_quarters(str(tmp_path / "none.csv"), start, start) == []

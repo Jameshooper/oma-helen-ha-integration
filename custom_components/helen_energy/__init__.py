@@ -26,6 +26,7 @@ from .migration import (
 )
 from .services import async_setup_services, async_unload_services
 from .utils import conf
+from .websocket import async_register_commands
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -63,6 +64,7 @@ CONFIG_SCHEMA = vol.Schema(
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the Helen Energy component from YAML."""
+    async_register_commands(hass)
     if DOMAIN not in config:
         return True
 

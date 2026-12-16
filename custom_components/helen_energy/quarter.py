@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 import logging
 import os
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from helenservice import RESOLUTION_QUARTER, HelenApiClient
 from homeassistant.core import HomeAssistant
@@ -41,6 +41,25 @@ def merge_csv(path: str, rows: dict[str, float]) -> int:
         )
     os.replace(temporary, path)
     return len(stored)
+
+
+def read_quarters(path: str, start: datetime, end: datetime) -> list[list]:
+    """Read the saved 15-minute rows with start <= row start < end.
+
+    Rows come back sorted as [start as UTC ISO text, kWh]; a missing file gives [].
+    """
+    if not os.path.exists(path):
+        return []
+    rows: list[tuple[datetime, float]] = []
+    with open(path, newline="", encoding="utf-8") as file:
+        for row in csv.DictReader(file):
+            moment = datetime.fromisoformat(row["start"])
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=UTC)
+            if start <= moment < end:
+                rows.append((moment.astimezone(UTC), float(row["kwh"])))
+    rows.sort()
+    return [[moment.strftime("%Y-%m-%dT%H:%M:%SZ"), kwh] for moment, kwh in rows]
 
 
 async def async_save_quarter_data(
