@@ -41,3 +41,6 @@ SERVICE_BACKFILL_STATISTICS: Final = "backfill_statistics"
 SERVICE_FETCH_QUARTER_DATA = "fetch_quarter_data"
 DEFAULT_QUARTER_DAYS = 7
 MAX_QUARTER_DAYS = 60
+
+# Longest range the read-only 15-minute WebSocket command serves
+WS_INTERVALS_MAX_DAYS: Final = 40
